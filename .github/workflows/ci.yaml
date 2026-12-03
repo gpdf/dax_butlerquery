@@ -1,0 +1,128 @@
+name: CI
+
+"on":
+  push:
+    branches: [main]
+    tags: ["*"]
+  pull_request: {}
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          activate-environment: true
+
+      # The daf_butler version is pinned in pyproject.toml; installing the
+      # package picks it up.
+      - name: Install
+        run: uv pip install -e ".[dev]"
+
+      - name: Ruff
+        run: |
+          ruff check src tests
+          ruff format --check src tests
+
+      - name: Mypy
+        run: mypy src tests
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The in-process Butler server used by the RemoteButler backend
+        # needs Python 3.13 or later.
+        python-version: ["3.13"]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          activate-environment: true
+
+      - name: Install
+        run: uv pip install -e ".[dev]"
+
+      - name: Show daf_butler version
+        run: python -c "import importlib.metadata as m; print(m.version('lsst-daf-butler'))"
+
+      # Every test that needs a Butler runs against both a DirectButler and
+      # a RemoteButler served in-process by daf_butler's Butler server.
+      - name: Pytest
+        run: pytest --cov=lsst.dax.butlerquery --cov-report=term-missing
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [test]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # for the version from git tags
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          activate-environment: true
+
+      - name: Compute version
+        id: version
+        run: |
+          uv pip install setuptools_scm
+          echo "version=$(python -m setuptools_scm)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Build only; publishing (e.g. to ghcr.io for Phalanx) comes with the
+      # deployment step.
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: butler-query:ci
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke-test direct mode
+        run: |
+          uv pip install -e ".[dev]"
+          python - <<'PY'
+          from lsst.daf.butler import Butler
+          from lsst.dax.butlerquery.testing import populate
+          Butler.makeRepo("demo_repo")
+          with Butler.from_config("demo_repo", writeable=True) as butler:
+              populate(butler)
+          PY
+          chmod -R a+rwX demo_repo
+          docker run -d --name bq -p 127.0.0.1:8080:8080 \
+            -v "$PWD/demo_repo:/repo:ro" \
+            -e BUTLER_QUERY_CREDENTIALS=direct \
+            -e 'BUTLER_QUERY_REPOSITORIES={"testrepo": "/repo"}' \
+            butler-query:ci
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/api/butler-query/testrepo/health; then
+              echo; exit 0
+            fi
+            sleep 1
+          done
+          docker logs bq
+          exit 1

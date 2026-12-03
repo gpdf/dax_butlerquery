@@ -1,0 +1,15 @@
+# Minimal Butler config for lsst.daf.butler.tests.server.create_test_server.
+#
+# create_test_server() loads <test_directory>/config/basic/server.yaml, a file
+# that lives in daf_butler's git tests/ folder and is not shipped in the
+# lsst-daf-butler wheel, so this repository carries its own copy.  Upstream's
+# version (tests/config/basic/server.yaml at the pinned daf_butler tag)
+# chains two S3 datastores and !includes test-only formatters and storage
+# classes; this service reads only the registry, so one datastore on the
+# moto-mocked S3 bucket that create_test_server creates is enough.  The
+# registry defaults to SQLite in the temporary repository root.
+datastore:
+  cls: lsst.daf.butler.datastores.fileDatastore.FileDatastore
+  root: s3://mutable-bucket/
+  cached:
+    default: false
