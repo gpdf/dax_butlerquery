@@ -1,0 +1,102 @@
+[project]
+name = "lsst-dax-butlerquery"
+description = "Butler-native query services (VOTable + DataLink) for Firefly."
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+readme = "README.md"
+requires-python = ">=3.13"
+dynamic = ["version"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Operating System :: POSIX",
+]
+dependencies = [
+    # daf_butler is pinned exactly: the test fixtures use
+    # lsst.daf.butler.tests.server, which is test-support code rather than a
+    # public API.  Bump it deliberately (see README "Updating daf_butler").
+    "lsst-daf-butler[remote,postgres]==30.2026.4800",
+    "fastapi>=0.115",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.6",
+    "safir>=12",
+    "structlog",
+    "uvicorn[standard]",
+    "click>=8",
+]
+
+[project.optional-dependencies]
+dev = [
+    # The in-process Butler server used by the RemoteButler test backend.
+    "lsst-daf-butler[server,remote]==30.2026.4800",
+    "moto>=5",
+    "httpx",
+    "pytest>=8",
+    "pytest-cov",
+    "mypy>=1.13",
+    "ruff>=0.8",
+]
+
+[project.scripts]
+butler-query = "lsst.dax.butlerquery.cli:main"
+
+[project.urls]
+Source = "https://github.com/gpdf/dax_butlerquery"
+
+[build-system]
+requires = ["setuptools>=77", "setuptools_scm[toml]>=8"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools_scm]
+fallback_version = "0.0.0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    # moto and botocore emit these under Python 3.13.
+    "ignore::DeprecationWarning:botocore.*",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "N", "D", "RUF", "S", "C4", "SIM"]
+ignore = [
+    "D100", "D104", "D105", "D107",  # module/package/magic/__init__ docstrings
+    "D203", "D213",                   # use numpydoc-compatible D211/D212
+    "D205", "D400",                   # Rubin style allows multi-line summaries
+    "S101",                           # assert is fine in tests
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "S"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.isort]
+known-first-party = ["lsst.dax.butlerquery"]
+
+[tool.mypy]
+python_version = "3.13"
+mypy_path = "src"
+namespace_packages = true
+explicit_package_bases = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["moto.*", "astropy.*", "botocore.*"]
+ignore_missing_imports = true
